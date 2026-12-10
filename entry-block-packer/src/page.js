@@ -5,10 +5,10 @@
 
   const DOT = 'robokit_rs_set_dotmatrix_row';
   const DOT_SLOTS = 16;            // 도트 매트릭스 값 칸 수 (y 칸 1 + 값 15)
-  const MIN_RUN = 1;               // 명령이 1개뿐이어도 묶음 (기다리기 등으로 끊긴 구간도 전부 변환)
+  const MIN_RUN = 2;               // 연속 명령이 2개 이상일 때만 묶음 (1개짜리는 묶으면 오히려 느려짐)
 
   // 칸에 넣으면 안 되는 블록 (이름에 이 낱말이 있으면 제외). 필요하면 여기에 더 추가.
-  const NEVER = /(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
+  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
 
 
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -114,7 +114,7 @@
     if (skippedTypes.size) console.info('[Block Packer] 묶지 않은 블록 종류:', Object.fromEntries(skippedTypes));
     if (!stats.count) {
       const why = [...skippedTypes].slice(0, 3).map(([t, w]) => t + '(' + w + ')').join(', ');
-      return toast('묶을 수 있는 일반 블록이 없습니다.' + (why ? ' 제외됨: ' + why : ''));
+      return toast('묶을 수 있는 연속 일반 블록(2개 이상)이 없습니다.' + (why ? ' 제외됨: ' + why : ''));
     }
     try {
       loadScript(obj, json);
