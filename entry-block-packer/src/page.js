@@ -5,10 +5,10 @@
 
   const DOT = 'robokit_rs_set_dotmatrix_row';
   const DOT_SLOTS = 16;            // 도트 매트릭스 값 칸 수 (y 칸 1 + 값 15)
-  const MIN_RUN = 2;               // 연속 명령이 2개 이상일 때만 묶음 (1개짜리는 묶으면 오히려 느려짐)
+  const MIN_RUN = 1;               // 명령이 1개뿐이어도 묶음 (기다리기 등으로 끊긴 구간도 전부 변환)
 
   // 칸에 넣으면 안 되는 블록 (이름에 이 낱말이 있으면 제외). 필요하면 여기에 더 추가.
-  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
+  const NEVER = /(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
 
 
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -84,23 +84,6 @@
     Entry.getMainWS().changeBoardCode(obj.script);
   }
 
-  // 확장이 코드를 통째로 바꾸면 엔트리의 되돌리기/다시 실행 기록이 예전 블록을 가리켜 꼬이므로,
-  // 바꾼 직후 그 기록을 비운다. (묶기·풀기 이전 단계로는 Ctrl+Z가 닿지 않게 됨)
-  function resetHistory() {
-    try {
-      const sm = window.Entry && Entry.stateManager;
-      if (!sm) return;
-      let cleared = false;
-      for (const key of ['undoStack_', 'redoStack_']) {
-        if (Array.isArray(sm[key])) { sm[key].length = 0; cleared = true; }
-      }
-      if (!cleared && typeof sm.clear === 'function') sm.clear();
-      if (typeof sm.updateView === 'function') sm.updateView();
-    } catch (e) {
-      console.warn('[Block Packer] 되돌리기 기록을 비우지 못했습니다.', e);
-    }
-  }
-
   function apply() {
     if (!ready()) return toast('편집기가 아직 준비되지 않았습니다.');
     if (isRunning()) return toast('작품을 정지한 뒤 눌러 주세요.');
@@ -114,7 +97,7 @@
     if (skippedTypes.size) console.info('[Block Packer] 묶지 않은 블록 종류:', Object.fromEntries(skippedTypes));
     if (!stats.count) {
       const why = [...skippedTypes].slice(0, 3).map(([t, w]) => t + '(' + w + ')').join(', ');
-      return toast('묶을 수 있는 연속 일반 블록(2개 이상)이 없습니다.' + (why ? ' 제외됨: ' + why : ''));
+      return toast('묶을 수 있는 일반 블록이 없습니다.' + (why ? ' 제외됨: ' + why : ''));
     }
     try {
       loadScript(obj, json);
@@ -129,7 +112,6 @@
     const known = new Set(dotIds(original));
     const mine = dotIds(obj.script.toJSON()).filter(id => !known.has(id));
     addIds(obj.id, mine);
-    resetHistory();
     toast('명령 ' + stats.packed + '개를 도트 매트릭스 ' + stats.count + '개로 묶었습니다.');
   }
 
@@ -207,7 +189,6 @@
     }
     delete all[obj.id];
     writeIds(all);
-    resetHistory();
     toast('묶음 ' + stats.count + '개를 풀어 명령 ' + stats.commands + '개를 되돌렸습니다.');
   }
 
