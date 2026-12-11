@@ -5,10 +5,10 @@
 
   const DOT = 'robokit_rs_set_dotmatrix_row';
   const DOT_SLOTS = 16;            // 도트 매트릭스 값 칸 수 (y 칸 1 + 값 15)
-  const MIN_RUN = 1;               // 명령이 1개뿐이어도 묶음 (기다리기 등으로 끊긴 구간도 전부 변환)
+  const MIN_RUN = 2;               // 연속 명령이 2개 이상일 때만 묶음 (1개짜리는 묶으면 오히려 느려짐)
 
   // 칸에 넣으면 안 되는 블록 (이름에 이 낱말이 있으면 제외). 필요하면 여기에 더 추가.
-  const NEVER = /(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
+  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
 
 
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -81,38 +81,72 @@
 
   function loadScript(obj, json) {
     obj.script = new Entry.Code(json, obj);
-    Entry.getMainWS().changeBoardCode(obj.script);
+    if (obj === Entry.playground.object) Entry.getMainWS().changeBoardCode(obj.script);
+  }
+
+  // 확장이 코드를 통째로 바꾸면 엔트리의 되돌리기/다시 실행 기록이 예전 블록을 가리켜 꼬이므로,
+  // 바꾼 직후 그 기록을 비운다. (묶기·풀기 이전 단계로는 Ctrl+Z가 닿지 않게 됨)
+  function resetHistory() {
+    try {
+      const sm = window.Entry && Entry.stateManager;
+      if (!sm) return;
+      let cleared = false;
+      for (const key of ['undoStack_', 'redoStack_']) {
+        if (Array.isArray(sm[key])) { sm[key].length = 0; cleared = true; }
+      }
+      if (!cleared && typeof sm.clear === 'function') sm.clear();
+      if (typeof sm.updateView === 'function') sm.updateView();
+    } catch (e) {
+      console.warn('[Block Packer] 되돌리기 기록을 비우지 못했습니다.', e);
+    }
+  }
+
+  function allObjects() {
+    try { return Entry.container.getAllObjects(); } catch (e) { return [Entry.playground.object]; }
+  }
+
+  // 한 오브젝트를 묶음. 묶은 게 없으면 null
+  function packObject(obj) {
+    const original = clone(obj.script.toJSON());
+    const json = clone(original);
+    const stats = { count: 0, packed: 0 };
+    const before = countDot(original);
+    for (let i = 0; i < json.length; i++) json[i] = convert(json[i], stats);
+    if (!stats.count) return null;
+    try {
+      loadScript(obj, json);
+      if (countDot(obj.script.toJSON()) < before + stats.count) throw new Error('블록이 유지되지 않음');
+    } catch (e) {
+      console.error('[Block Packer]', obj.name, e);
+      loadScript(obj, original);
+      stats.failed = true;
+      return stats;
+    }
+    const known = new Set(dotIds(original));
+    addIds(obj.id, dotIds(obj.script.toJSON()).filter(id => !known.has(id)));
+    return stats;
   }
 
   function apply() {
     if (!ready()) return toast('편집기가 아직 준비되지 않았습니다.');
     if (isRunning()) return toast('작품을 정지한 뒤 눌러 주세요.');
-    const obj = Entry.playground.object;
-    const original = clone(obj.script.toJSON());
-    const json = clone(original);
     skippedTypes.clear();
-    const stats = { count: 0, packed: 0 };
-    const before = countDot(original);
-    for (let i = 0; i < json.length; i++) json[i] = convert(json[i], stats);
+    let objects = 0, groups = 0, packed = 0, failed = 0;
+    for (const obj of allObjects()) {
+      if (!obj || !obj.script) continue;
+      const r = packObject(obj);
+      if (!r) continue;
+      if (r.failed) { failed++; continue; }
+      objects++; groups += r.count; packed += r.packed;
+    }
     if (skippedTypes.size) console.info('[Block Packer] 묶지 않은 블록 종류:', Object.fromEntries(skippedTypes));
-    if (!stats.count) {
+    if (objects) resetHistory();
+    if (!objects && !failed) {
       const why = [...skippedTypes].slice(0, 3).map(([t, w]) => t + '(' + w + ')').join(', ');
-      return toast('묶을 수 있는 일반 블록이 없습니다.' + (why ? ' 제외됨: ' + why : ''));
+      return toast('묶을 곳이 없습니다. (연속 일반 블록 2개 이상이 있는 오브젝트가 없음)' + (why ? ' 제외됨: ' + why : ''));
     }
-    try {
-      loadScript(obj, json);
-      // 저장 형태로 다시 뽑았을 때 치즈스틱이 그대로 남아 있는지 확인
-      if (countDot(obj.script.toJSON()) < before + stats.count) throw new Error('블록이 유지되지 않음');
-    } catch (e) {
-      console.error('[Loop Optimizer]', e);
-      loadScript(obj, original);
-      return toast('변환에 실패해서 원래대로 되돌렸습니다. 콘솔 오류를 확인하세요.');
-    }
-    // 새로 생긴 도트 매트릭스 블록의 id를 기록해 두고, 나중에 이것만 풀어 준다
-    const known = new Set(dotIds(original));
-    const mine = dotIds(obj.script.toJSON()).filter(id => !known.has(id));
-    addIds(obj.id, mine);
-    toast('명령 ' + stats.packed + '개를 도트 매트릭스 ' + stats.count + '개로 묶었습니다.');
+    toast('오브젝트 ' + objects + '개에서 명령 ' + packed + '개를 도트 매트릭스 ' + groups + '개로 묶었습니다.' +
+      (failed ? ' (' + failed + '개 오브젝트는 실패해서 그대로 둠)' : ''));
   }
 
   // 도트 매트릭스 블록 id 수집
@@ -167,29 +201,33 @@
   function restore() {
     if (!ready()) return;
     if (isRunning()) return toast('작품을 정지한 뒤 눌러 주세요.');
-    const obj = Entry.playground.object;
     const all = readIds();
-    const ids = new Set(all[obj.id] || []);
-    if (!ids.size) return toast('이 오브젝트에서 묶은 기록이 없습니다.');
-    const original = clone(obj.script.toJSON());
-    const json = clone(original);
-    const stats = { count: 0, commands: 0 };
-    for (let i = 0; i < json.length; i++) json[i] = unpack(json[i], ids, stats);
-    if (!stats.count) {
+    let objects = 0, groups = 0, commands = 0, failed = 0;
+    for (const obj of allObjects()) {
+      if (!obj || !obj.script) continue;
+      const ids = new Set(all[obj.id] || []);
+      if (!ids.size) continue;
+      const original = clone(obj.script.toJSON());
+      const json = clone(original);
+      const stats = { count: 0, commands: 0 };
+      for (let i = 0; i < json.length; i++) json[i] = unpack(json[i], ids, stats);
+      if (!stats.count) { delete all[obj.id]; continue; }
+      try {
+        loadScript(obj, json);
+      } catch (e) {
+        console.error('[Block Packer]', obj.name, e);
+        loadScript(obj, original);
+        failed++;
+        continue;
+      }
       delete all[obj.id];
-      writeIds(all);
-      return toast('풀 블록이 없습니다. (이미 지웠거나 바뀌었습니다)');
+      objects++; groups += stats.count; commands += stats.commands;
     }
-    try {
-      loadScript(obj, json);
-    } catch (e) {
-      console.error('[Block Packer]', e);
-      loadScript(obj, original);
-      return toast('풀기에 실패해서 그대로 두었습니다. 콘솔 오류를 확인하세요.');
-    }
-    delete all[obj.id];
     writeIds(all);
-    toast('묶음 ' + stats.count + '개를 풀어 명령 ' + stats.commands + '개를 되돌렸습니다.');
+    if (objects) resetHistory();
+    if (!objects && !failed) return toast('풀 묶음이 없습니다. (묶은 기록이 없거나 이미 바뀜)');
+    toast('오브젝트 ' + objects + '개에서 묶음 ' + groups + '개를 풀어 명령 ' + commands + '개를 되돌렸습니다.' +
+      (failed ? ' (' + failed + '개 오브젝트는 실패해서 그대로 둠)' : ''));
   }
 
   // --- UI ---
