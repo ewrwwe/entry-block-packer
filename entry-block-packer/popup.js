@@ -64,31 +64,11 @@ function callPacker(name) {
 document.getElementById('pack').addEventListener('click', callPacker('apply'));
 document.getElementById('undo').addEventListener('click', callPacker('restore'));
 
-// --- 설정 체크박스 ---
 async function pageCall(func, args = []) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !/^https:\/\/playentry\.org\/ws\//.test(tab.url || '')) return null;
   const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func, args });
   return r && r.result;
-}
-
-(async () => {
-  try {
-    const o = await pageCall(() => (window.__entryBlockPacker ? window.__entryBlockPacker.getOptions() : null));
-    if (o) {
-      document.getElementById('optFunc').checked = o.func;
-      document.getElementById('optAi').checked = o.ai;
-    }
-  } catch (e) { /* 무시 */ }
-})();
-
-for (const [id, key] of [['optFunc', 'func'], ['optAi', 'ai']]) {
-  document.getElementById(id).addEventListener('change', async ev => {
-    try {
-      await pageCall((k, v) => window.__entryBlockPacker && window.__entryBlockPacker.setOptions({ [k]: v }), [key, ev.target.checked]);
-      msg('설정을 저장했습니다. 다음 묶기부터 적용됩니다.');
-    } catch (e) { msg('저장하지 못했습니다: ' + e.message); }
-  });
 }
 
 // 묶기 후 묶지 않은 블록 종류를 팝업에도 보여 줌

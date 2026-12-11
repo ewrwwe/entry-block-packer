@@ -21,20 +21,15 @@
   });
   const txt = v => mk('text', [v]);
 
-  // 팝업에서 바꾸는 설정 (함수·인공지능 블록을 묶을지). localStorage에 저장.
-  const OPT_KEY = 'entryBlockPacker.opts';
-  function getOptions() {
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(OPT_KEY) || '{}'); } catch (e) { /* 무시 */ }
-    return { func: saved.func !== false, ai: saved.ai !== false };
-  }
-  function setOptions(o) {
-    try { localStorage.setItem(OPT_KEY, JSON.stringify({ ...getOptions(), ...o })); } catch (e) { /* 무시 */ }
-    return getOptions();
-  }
   const TABLE = /table/i;
   const AI_CLASS = /^(ai|audio|video|translate|tts|learn|expansion)/i;
   const AI_TYPE = /^(ai_|audio_|video_|translate_|tts_|read_text|check_(video|audio))/i;
+  // 묶지 않을 인공지능 블록: 손·사물·사람 인식, 얼굴/손으로 이동하기, 읽어주고 기다리기, 음성 인식하기
+  // (블록 이름 대신 화면에 보이는 문장으로 가려냄)
+  const AI_EXCLUDE = /인식|읽어주고|얼굴의|손의|음성/;
+  function templateText(type) {
+    try { return String((window.Lang && Lang.template && Lang.template[type]) || ''); } catch (e) { return ''; }
+  }
 
   // 칸에 넣을 수 있는 블록인지: 엔트리 블록 정의에서 '안에 블록을 담지 않는 평범한 명령 블록'이면 허용
   function isSimple(block) {
@@ -43,11 +38,14 @@
     if (/loop|event|define|without_next|double|boolean|string|field/i.test(String(def.skeleton || ''))) return skip(block, '모양 ' + def.skeleton);
     if (def.statements && def.statements.length) return skip(block, '안에 블록을 담음');
     if ((block.statements || []).some(st => st.length)) return skip(block, '안에 블록을 담음');
-    const opts = getOptions();
-    const isFunc = /^func_/.test(block.type);
+    if (/^func_/.test(block.type)) return skip(block, '함수 블록');
     const isAi = AI_CLASS.test(String(def.class || '')) || AI_TYPE.test(block.type);
-    if (isFunc) return opts.func ? true : skip(block, '함수 블록 (팝업에서 끔)');
-    if (isAi) return opts.ai ? true : skip(block, '인공지능 블록 (팝업에서 끔)');
+    if (isAi) {
+      const tpl = templateText(block.type);
+      if (!tpl) return skip(block, '인공지능 블록(문장을 못 읽어 제외)');
+      if (AI_EXCLUDE.test(tpl)) return skip(block, '인공지능 블록: ' + tpl.replace(/%\d+/g, '').trim());
+      return true;   // 그 밖의 인공지능 블록은 일반 규칙 없이 묶음
+    }
     if (TABLE.test(block.type)) return true;
     if (!ALWAYS.test(block.type) && NEVER.test(block.type)) return skip(block, '기다림·흐름·장치 블록');
     return true;
@@ -292,7 +290,7 @@
   }
 
   // 확장 아이콘 팝업에서 부르는 진입점
-  Object.assign(api, { apply, restore, getOptions, setOptions, report: () => Object.fromEntries(skippedTypes) });
+  Object.assign(api, { apply, restore, report: () => Object.fromEntries(skippedTypes) });
   window.__entryBlockPacker = api;
 
 })();
