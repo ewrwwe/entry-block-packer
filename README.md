@@ -23,7 +23,7 @@
 
 Before
 
-<img src="images/before.png" width="400">
+<img src="before.png" width="400">
 
 After
 
