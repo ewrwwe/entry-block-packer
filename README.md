@@ -27,7 +27,7 @@ Before
 
 After
 
-<img src="images/after.png" width="400">
+<img src="after.png" width="400">
 
 이어진 일반 블록을 이런 식으로 묶어 줍니다.
 기다리기, 조건(if) 블록, 반복 블록은 묶지 않고 따로 처리합니다.
