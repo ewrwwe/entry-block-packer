@@ -7,6 +7,7 @@
   button { display: block; width: 100%; margin-bottom: 8px; padding: 9px; border: 0; border-radius: 6px;
            background: #4f80ff; color: #fff; font-size: 13px; cursor: pointer; }
   button.sub { background: #6b7280; }
+  label { display: block; margin: 2px 0 6px; color: #333; }
   #msg { min-height: 16px; color: #333; word-break: keep-all; }
 </style>
 </head>
@@ -15,6 +16,8 @@
   <button id="pack">블록 묶기</button>
   <button id="freeoff" class="sub">블록 자유 이동 끄기</button>
   <button id="undo" class="sub">묶은 것 풀기</button>
+  <label><input type="checkbox" id="optFunc"> 함수 블록도 묶기</label>
+  <label><input type="checkbox" id="optAi"> 인공지능 블록도 묶기</label>
   <div id="msg"></div>
   <script src="popup.js"></script>
 </body>

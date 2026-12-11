@@ -11,7 +11,7 @@
   // 이름만 보고 잘못 제외되지 않도록, 기다림이 없는 생김새 블록은 무조건 허용
   // (말하기 'dialog'는 허용, '~초 동안 말하기' 'dialog_time'은 기다리므로 허용 목록에 없음)
   const ALWAYS = /^(show|hide|dialog|remove_dialog|change_to_some_shape|change_to_next_shape|set_effect_amount|add_effect_amount|change_effect_amount|erase_all_effects|change_scale_size|set_scale_size|stretch_scale_size|reset_scale_size|flip_x|flip_y|change_object_index|set_visible_project_timer|show_variable|hide_variable)$/;
-  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
+  const NEVER = /message_cast|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
 
 
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -21,6 +21,21 @@
   });
   const txt = v => mk('text', [v]);
 
+  // 팝업에서 바꾸는 설정 (함수·인공지능 블록을 묶을지). localStorage에 저장.
+  const OPT_KEY = 'entryBlockPacker.opts';
+  function getOptions() {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(OPT_KEY) || '{}'); } catch (e) { /* 무시 */ }
+    return { func: saved.func !== false, ai: saved.ai !== false };
+  }
+  function setOptions(o) {
+    try { localStorage.setItem(OPT_KEY, JSON.stringify({ ...getOptions(), ...o })); } catch (e) { /* 무시 */ }
+    return getOptions();
+  }
+  const TABLE = /table/i;
+  const AI_CLASS = /^(ai|audio|video|translate|tts|learn|expansion)/i;
+  const AI_TYPE = /^(ai_|audio_|video_|translate_|tts_|read_text|check_(video|audio))/i;
+
   // 칸에 넣을 수 있는 블록인지: 엔트리 블록 정의에서 '안에 블록을 담지 않는 평범한 명령 블록'이면 허용
   function isSimple(block) {
     const def = window.Entry && Entry.block && Entry.block[block.type];
@@ -28,6 +43,12 @@
     if (/loop|event|define|without_next|double|boolean|string|field/i.test(String(def.skeleton || ''))) return skip(block, '모양 ' + def.skeleton);
     if (def.statements && def.statements.length) return skip(block, '안에 블록을 담음');
     if ((block.statements || []).some(st => st.length)) return skip(block, '안에 블록을 담음');
+    const opts = getOptions();
+    const isFunc = /^func_/.test(block.type);
+    const isAi = AI_CLASS.test(String(def.class || '')) || AI_TYPE.test(block.type);
+    if (isFunc) return opts.func ? true : skip(block, '함수 블록 (팝업에서 끔)');
+    if (isAi) return opts.ai ? true : skip(block, '인공지능 블록 (팝업에서 끔)');
+    if (TABLE.test(block.type)) return true;
     if (!ALWAYS.test(block.type) && NEVER.test(block.type)) return skip(block, '기다림·흐름·장치 블록');
     return true;
   }
@@ -271,7 +292,7 @@
   }
 
   // 확장 아이콘 팝업에서 부르는 진입점
-  Object.assign(api, { apply, restore });
+  Object.assign(api, { apply, restore, getOptions, setOptions, report: () => Object.fromEntries(skippedTypes) });
   window.__entryBlockPacker = api;
 
 })();
