@@ -8,7 +8,10 @@
   const MIN_RUN = 2;               // 연속 명령이 2개 이상일 때만 묶음 (1개짜리는 묶으면 오히려 느려짐)
 
   // 칸에 넣으면 안 되는 블록 (이름에 이 낱말이 있으면 제외). 필요하면 여기에 더 추가.
-  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|dialog|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
+  // 이름만 보고 잘못 제외되지 않도록, 기다림이 없는 생김새 블록은 무조건 허용
+  // (말하기 'dialog'는 허용, '~초 동안 말하기' 'dialog_time'은 기다리므로 허용 목록에 없음)
+  const ALWAYS = /^(show|hide|dialog|remove_dialog|change_to_some_shape|change_to_next_shape|set_effect_amount|add_effect_amount|change_effect_amount|erase_all_effects|change_scale_size|set_scale_size|stretch_scale_size|reset_scale_size|flip_x|flip_y|change_object_index|set_visible_project_timer|show_variable|hide_variable)$/;
+  const NEVER = /message_cast|^func_|(^|_)(wait|ask|stop|continue|break|repeat|if|else|loop|clone|function|when)(_|$)|_time$|_sec(ond)?s?($|_)|for_sec|remove_this_clone|^(roboid|robokit)_|hardware/i;
 
 
   const clone = x => JSON.parse(JSON.stringify(x));
@@ -25,7 +28,7 @@
     if (/loop|event|define|without_next|double|boolean|string|field/i.test(String(def.skeleton || ''))) return skip(block, '모양 ' + def.skeleton);
     if (def.statements && def.statements.length) return skip(block, '안에 블록을 담음');
     if ((block.statements || []).some(st => st.length)) return skip(block, '안에 블록을 담음');
-    if (NEVER.test(block.type)) return skip(block, '기다림·흐름·장치 블록');
+    if (!ALWAYS.test(block.type) && NEVER.test(block.type)) return skip(block, '기다림·흐름·장치 블록');
     return true;
   }
 
@@ -84,28 +87,37 @@
     if (obj === Entry.playground.object) Entry.getMainWS().changeBoardCode(obj.script);
   }
 
-  // 확장이 코드를 통째로 바꾸면 엔트리의 되돌리기/다시 실행 기록이 예전 블록을 가리켜 꼬이므로,
-  // 바꾼 직후 그 기록을 비운다. (묶기·풀기 이전 단계로는 Ctrl+Z가 닿지 않게 됨)
-  function resetHistory() {
-    try {
-      const sm = window.Entry && Entry.stateManager;
-      if (!sm) return;
-      let cleared = false;
-      for (const key of ['undoStack_', 'redoStack_']) {
-        if (Array.isArray(sm[key])) { sm[key].length = 0; cleared = true; }
-      }
-      if (!cleared && typeof sm.clear === 'function') sm.clear();
-      if (typeof sm.updateView === 'function') sm.updateView();
-    } catch (e) {
-      console.warn('[Block Packer] 되돌리기 기록을 비우지 못했습니다.', e);
-    }
-  }
-
   function allObjects() {
     try { return Entry.container.getAllObjects(); } catch (e) { return [Entry.playground.object]; }
   }
 
-  // 한 오브젝트를 묶음. 묶은 게 없으면 null
+  // --- 엔트리 되돌리기/다시 실행 기록에 '이 변환 한 번'을 한 단계로 넣는다 ---
+  // 기록을 비우지 않고, 변환 직전 코드와 직후 코드를 서로 바꿔 끼우는 명령을 남긴다.
+  // 되돌리기를 하면 변환 직전 코드로, 다시 실행을 하면 변환 직후 코드로 돌아간다.
+  const api = {};
+  function swapMany(entries, label) {
+    const objects = allObjects();
+    for (const e of entries) {
+      const obj = objects.find(o => o && o.id === e.objId);
+      if (!obj) continue;
+      loadScript(obj, clone(e.target));
+      setIds(e.objId, e.idsTarget);
+    }
+    recordMany(entries.map(e => ({
+      objId: e.objId, target: e.other, other: e.target, idsTarget: e.idsOther, idsOther: e.idsTarget
+    })), label);
+  }
+  function recordMany(entries, label) {
+    try {
+      const sm = window.Entry && Entry.stateManager;
+      if (!sm || typeof sm.addCommand !== 'function') return;
+      sm.addCommand(label, api, swapMany, entries, label);
+    } catch (e) {
+      console.warn('[Block Packer] 되돌리기 기록에 넣지 못했습니다.', e);
+    }
+  }
+
+  // 한 오브젝트를 묶음. 묶은 게 없으면 null, 실패하면 { failed: true }
   function packObject(obj) {
     const original = clone(obj.script.toJSON());
     const json = clone(original);
@@ -119,11 +131,14 @@
     } catch (e) {
       console.error('[Block Packer]', obj.name, e);
       loadScript(obj, original);
-      stats.failed = true;
-      return stats;
+      return { failed: true };
     }
+    const after = clone(obj.script.toJSON());
     const known = new Set(dotIds(original));
-    addIds(obj.id, dotIds(obj.script.toJSON()).filter(id => !known.has(id)));
+    const idsBefore = readIds()[obj.id] || [];
+    const idsAfter = [...new Set([...idsBefore, ...dotIds(after).filter(id => !known.has(id))])];
+    setIds(obj.id, idsAfter);
+    stats.entry = { objId: obj.id, target: original, other: after, idsTarget: idsBefore, idsOther: idsAfter };
     return stats;
   }
 
@@ -131,21 +146,22 @@
     if (!ready()) return toast('편집기가 아직 준비되지 않았습니다.');
     if (isRunning()) return toast('작품을 정지한 뒤 눌러 주세요.');
     skippedTypes.clear();
-    let objects = 0, groups = 0, packed = 0, failed = 0;
+    const entries = [];
+    let groups = 0, packed = 0, failed = 0;
     for (const obj of allObjects()) {
       if (!obj || !obj.script) continue;
       const r = packObject(obj);
       if (!r) continue;
       if (r.failed) { failed++; continue; }
-      objects++; groups += r.count; packed += r.packed;
+      entries.push(r.entry); groups += r.count; packed += r.packed;
     }
     if (skippedTypes.size) console.info('[Block Packer] 묶지 않은 블록 종류:', Object.fromEntries(skippedTypes));
-    if (objects) resetHistory();
-    if (!objects && !failed) {
+    if (entries.length) recordMany(entries.map(e => ({ ...e, target: e.target, other: e.other })), '블록 묶기');
+    if (!entries.length && !failed) {
       const why = [...skippedTypes].slice(0, 3).map(([t, w]) => t + '(' + w + ')').join(', ');
       return toast('묶을 곳이 없습니다. (연속 일반 블록 2개 이상이 있는 오브젝트가 없음)' + (why ? ' 제외됨: ' + why : ''));
     }
-    toast('오브젝트 ' + objects + '개에서 명령 ' + packed + '개를 도트 매트릭스 ' + groups + '개로 묶었습니다.' +
+    toast('오브젝트 ' + entries.length + '개에서 명령 ' + packed + '개를 도트 매트릭스 ' + groups + '개로 묶었습니다.' +
       (failed ? ' (' + failed + '개 오브젝트는 실패해서 그대로 둠)' : ''));
   }
 
@@ -176,6 +192,12 @@
     writeIds(all);
   }
 
+  function setIds(objId, ids) {
+    const all = readIds();
+    if (ids && ids.length) all[objId] = ids; else delete all[objId];
+    writeIds(all);
+  }
+
   // 내가 묶은 도트 매트릭스 블록만 골라 그 안의 명령 블록을 원래 줄로 되돌림
   function unpack(list, ids, stats) {
     const out = [];
@@ -202,16 +224,18 @@
     if (!ready()) return;
     if (isRunning()) return toast('작품을 정지한 뒤 눌러 주세요.');
     const all = readIds();
-    let objects = 0, groups = 0, commands = 0, failed = 0;
+    const entries = [];
+    let groups = 0, commands = 0, failed = 0;
     for (const obj of allObjects()) {
       if (!obj || !obj.script) continue;
-      const ids = new Set(all[obj.id] || []);
+      const idList = all[obj.id] || [];
+      const ids = new Set(idList);
       if (!ids.size) continue;
       const original = clone(obj.script.toJSON());
       const json = clone(original);
       const stats = { count: 0, commands: 0 };
       for (let i = 0; i < json.length; i++) json[i] = unpack(json[i], ids, stats);
-      if (!stats.count) { delete all[obj.id]; continue; }
+      if (!stats.count) { setIds(obj.id, []); continue; }
       try {
         loadScript(obj, json);
       } catch (e) {
@@ -220,13 +244,14 @@
         failed++;
         continue;
       }
-      delete all[obj.id];
-      objects++; groups += stats.count; commands += stats.commands;
+      const after = clone(obj.script.toJSON());
+      setIds(obj.id, []);
+      entries.push({ objId: obj.id, target: original, other: after, idsTarget: idList, idsOther: [] });
+      groups += stats.count; commands += stats.commands;
     }
-    writeIds(all);
-    if (objects) resetHistory();
-    if (!objects && !failed) return toast('풀 묶음이 없습니다. (묶은 기록이 없거나 이미 바뀜)');
-    toast('오브젝트 ' + objects + '개에서 묶음 ' + groups + '개를 풀어 명령 ' + commands + '개를 되돌렸습니다.' +
+    if (entries.length) recordMany(entries, '묶은 것 풀기');
+    if (!entries.length && !failed) return toast('풀 묶음이 없습니다. (묶은 기록이 없거나 이미 바뀜)');
+    toast('오브젝트 ' + entries.length + '개에서 묶음 ' + groups + '개를 풀어 명령 ' + commands + '개를 되돌렸습니다.' +
       (failed ? ' (' + failed + '개 오브젝트는 실패해서 그대로 둠)' : ''));
   }
 
@@ -246,6 +271,7 @@
   }
 
   // 확장 아이콘 팝업에서 부르는 진입점
-  window.__entryBlockPacker = { apply, restore };
+  Object.assign(api, { apply, restore });
+  window.__entryBlockPacker = api;
 
 })();
